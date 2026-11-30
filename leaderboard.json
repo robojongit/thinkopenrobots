@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "generated_at": "2026-11-28T10:00:15Z",
+ "generated_at": "2026-11-30T06:56:11Z",
  "entries": [
   {
    "id": "s0001",
@@ -46,6 +46,17 @@
    "tokens_bucket": "gt30k",
    "commit_url": "https://github.com/robojongit/thinkopenrobots/commit/0d15ffbfea1a86b32453ea5b5b6a8fbe6cbf86b1",
    "coding_agent": "Claude Code \u00b7 Opus 5.5"
+  },
+  {
+   "id": "s0013",
+   "account": "idanshenfeld",
+   "submitted_at": "2026-11-29T21:19:11Z",
+   "score": 50.71,
+   "ci_low": 44.64,
+   "ci_high": 56.79,
+   "tokens_bucket": "10k-30k",
+   "commit_url": "https://github.com/robojongit/thinkopenrobots/commit/ce017451dfa25aa7f3229229c5ab93776db29ad7",
+   "coding_agent": "-"
   }
  ]
 }
