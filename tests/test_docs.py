@@ -187,9 +187,9 @@ def test_python_examples_parse(name):
 
 
 def test_docs_state_the_coding_agent_line():
-    assert "coding agent that built it, in `agent/NOTES.md`; it is shown on the " in " ".join(
-        RULES.split()
-    )
+    rules = " ".join(RULES.split())
+    assert "coding agent that built it, in `agent/NOTES.md`, or gives `-` to show no name" in rules
+    assert parse_notes("Coding agent: -\n") == "-"
     for name, text in DOCS.items():
         assert "Disclose AI help" not in text, name
         flat = " ".join(text.split())

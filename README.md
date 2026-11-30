@@ -134,8 +134,8 @@ The full rules are in [`RULES.md`](RULES.md). In short:
 - One GitHub account is one entrant. Up to 3 submissions per account per day, one waiting in the
   queue at a time.
 - Each submission names the coding agent that built it on one line of `agent/NOTES.md`, for
-  example `Coding agent: Claude Code · Fable 5` (or `Coding agent: by hand`). It is shown on the
-  leaderboard next to the submission.
+  example `Coding agent: Claude Code · Fable 5` (or `Coding agent: by hand`, or `Coding agent: -`
+  to show no name). It is shown on the leaderboard next to the submission.
 - Code is open: submissions are public, and you may build on anyone's submitted agent, including
   submitting it as it is.
 - Exploits are disqualified; reporting one is credited.

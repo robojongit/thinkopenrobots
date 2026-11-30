@@ -71,8 +71,8 @@ intervals, the rank bands and each account's chosen submissions.
   your prompts, for the model to write into its own code.
 - **No new dependencies.** The agent runs in a fixed image with Python, NumPy and SciPy.
 - **Edit only `agent/`.** The harness, tasks and checkers are read-only.
-- **Name your coding agent.** Each submission names the coding agent that built it, in
-  `agent/NOTES.md`; it is shown on the leaderboard.
+- **Name your coding agent, or `-`.** Each submission names the coding agent that built it, in
+  `agent/NOTES.md`, or gives `-` to show no name; it is shown on the leaderboard.
 - **Code is open.** Submissions are public commits, and anyone may build on anyone's submitted
   agent, including submitting it as it is. The winning `agent/` folders become the next round's
   starting points.

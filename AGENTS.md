@@ -29,9 +29,11 @@ better code more often.
    line, naming the coding agent that builds this agent (you):
    `Coding agent: <name>`, for example `Coding agent: Claude Code · Fable 5`, `Coding agent: Codex`
    or `Coding agent: by hand`. The name is 1-40 characters: letters, digits, spaces and
-   `. _ + - / ( ) ·`. It is shown on the leaderboard next to each submission, so replace the base
-   solution's `reference harness (Claude Code port)` with your own name and version before the
-   first submission. `bench submit` refuses a missing, repeated or invalid line, and
+   `. _ + - / ( ) ·`. It is public: shown on the leaderboard next to each submission and written
+   in the submission's public commit (its message and this file). Replace the base solution's
+   `reference harness (Claude Code port)` with your own name and version before the first
+   submission, after the person approves it (section 5). If they do not want a name shown, use
+   `Coding agent: -`. `bench submit` refuses a missing, repeated or invalid line, and
    `bench doctor` checks it. Below that line, keep short notes on what the agent does.
 5. **Log every attempt** in `agent/memory/README.md` (format is in that file), kept or reverted.
 6. **One person, one GitHub account.** Do not create accounts, work around the daily limit, or
@@ -207,6 +209,15 @@ Submit only a version that wins on the full training split by `bench compare` ag
 previous submission (or the base). Before the first submission, and before each later one:
 - Ask the person ("Submit this version? Training score X to Y, public score will be shown after
   scoring"), unless they allowed auto-submit and the comparison says `real gain`.
+- Confirm the published name with the person before every submission, auto-submit included.
+  Everything in `agent/` becomes a public commit, so search all of it (not only the
+  `Coding agent:` line) for the name of the coding agent, the model behind it and any version
+  or checkpoint name. Show the person the value of the line and every other place a name
+  appears, file and line, and ask: "This submission publishes the coding agent as `X` on the
+  leaderboard and in a public commit; it also appears in: .... OK?" Submit only after they
+  approve. If they do not want a name shown, set the line to `Coding agent: -` and remove the
+  other mentions first, then show them the result. Under auto-submit, ask again whenever the
+  line or those places change.
 - Run `uv run bench status` first. Never exceed 3 submissions a day, and never submit while one
   is still queued.
 - `uv run bench submit` uploads `agent/` (only that folder: no links or special files, size
