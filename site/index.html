@@ -19,13 +19,29 @@
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="favicon.svg?v=20261125c2" type="image/svg+xml">
   <link rel="preload" href="fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=20261126v">
-  <script src="config.js?v=20261125c1"></script>
+  <link rel="stylesheet" href="style.css?v=20261201a">
+  <script src="config.js?v=20261201a"></script>
   <script src="motion.js?v=20261125c1" defer></script>
-  <script src="app.js?v=20261126v" defer></script>
+  <script src="app.js?v=20261201a" defer></script>
 </head>
 <body>
 <a class="skip" href="#leaderboard">Skip to the leaderboard</a>
+<div class="countdown" id="countdown" hidden>
+  <div class="wrap cd-in">
+    <p class="cd-label" id="cd-label">Submissions close in</p>
+    <p class="cd-digits" role="timer" aria-labelledby="cd-label">
+      <span class="cd-unit"><b data-u="d">7</b><span>d</span></span>
+      <span class="cd-unit"><b data-u="h">00</b><span>h</span></span>
+      <span class="cd-unit"><b data-u="m">00</b><span>m</span></span>
+      <span class="cd-unit"><b data-u="s">00</b><span>s</span></span>
+    </p>
+    <div class="cd-side">
+      <p class="cd-when" id="cd-when"></p>
+      <a class="cd-go" href="#join">Send a submission</a>
+    </div>
+  </div>
+  <div class="cd-track" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+</div>
 <header class="site">
   <div class="wrap bar">
     <a class="brand" href="#top">

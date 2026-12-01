@@ -750,6 +750,44 @@
     videos.forEach(function (v) { seen.observe(v); });
   }
 
+  /* ---------- countdown strip: time left until CONFIG.submissionDeadline ---------- */
+
+  function setupCountdown() {
+    var box = $("countdown");
+    var end = Date.parse(CONFIG.submissionDeadline || "");
+    if (!box || isNaN(end)) return;
+    var start = end - 7 * 864e5;
+    var cells = {};
+    Array.prototype.forEach.call(box.querySelectorAll("[data-u]"), function (b) { cells[b.getAttribute("data-u")] = b; });
+    var days = box.querySelectorAll(".cd-track i");
+    var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    var when = new Date(end);
+    $("cd-when").textContent = when.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", "") +
+      ", " + pad(when.getUTCHours()) + ":" + pad(when.getUTCMinutes()) + " UTC";
+    var timer;
+    function tick() {
+      var now = Date.now();
+      var left = Math.max(0, Math.floor((end - now) / 1000));
+      if (left === 0) {
+        box.classList.add("closed");
+        $("cd-label").textContent = "Submissions are closed";
+        clearInterval(timer);
+        return;
+      }
+      cells.d.textContent = String(Math.floor(left / 86400));
+      cells.h.textContent = pad(Math.floor(left % 86400 / 3600));
+      cells.m.textContent = pad(Math.floor(left % 3600 / 60));
+      cells.s.textContent = pad(left % 60);
+      var gone = (now - start) / 864e5;
+      Array.prototype.forEach.call(days, function (d, i) {
+        d.style.setProperty("--f", Math.min(100, Math.max(0, (gone - i) * 100)) + "%");
+      });
+    }
+    box.hidden = false;
+    tick();
+    timer = setInterval(tick, 1000);
+  }
+
   /* ---------- boot ---------- */
 
   function boot() {
@@ -757,6 +795,7 @@
     Array.prototype.forEach.call(document.querySelectorAll("a[data-repo]"), function (a) {
       if (repo) a.setAttribute("href", repo + (a.getAttribute("data-repo") || ""));
     });
+    setupCountdown();
     if ($("standings-table")) { renderJoin(); load(); }
     setupClips();
     syncScrollers();
