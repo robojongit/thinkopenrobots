@@ -86,6 +86,31 @@ a:hover { color: var(--accent); }
 .title { margin: 0; font-weight: 800; font-stretch: 125%; font-size: clamp(28px, 2.8vw, 40px); line-height: 1; letter-spacing: -0.02em; }
 .subtitle { margin: 0; font-weight: 800; font-stretch: 125%; font-size: clamp(20px, 1.7vw, 25px); line-height: 1.1; letter-spacing: -0.01em; }
 
+/* ---------- countdown strip above the header: time left to submit ---------- */
+.countdown { background: var(--yellow); border-bottom: 2px solid var(--ink); }
+.cd-in { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding-top: 12px; padding-bottom: 12px; }
+.cd-label { margin: 0; font-weight: 800; font-stretch: 125%; font-size: 17px; line-height: 1.1; }
+.cd-digits { display: flex; gap: 6px; margin: 0; }
+.cd-unit { display: flex; align-items: baseline; gap: 4px; background: var(--white); border: 2px solid var(--ink); padding: 3px 8px; }
+.cd-unit b { font-family: var(--mono); font-weight: 700; font-size: 22px; line-height: 1; font-variant-numeric: tabular-nums; }
+.cd-unit span { font-family: var(--mono); font-size: 13px; font-weight: 700; }
+.cd-side { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.cd-when { margin: 0; font-size: 15px; font-weight: 600; white-space: nowrap; }
+.cd-go { display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; background: var(--ink); color: var(--white); font-weight: 700; font-size: 15px; text-decoration: none; border: 2px solid var(--ink); }
+.cd-go:hover { background: var(--white); color: var(--ink); }
+/* one cell per day of the last 7, filling as time passes */
+.cd-track { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); height: 8px; border-top: 2px solid var(--ink); background: var(--white); }
+.cd-track i { border-right: 2px solid var(--ink); background: linear-gradient(90deg, var(--ink) var(--f, 0%), transparent var(--f, 0%)); }
+.cd-track i:last-child { border-right: 0; }
+.countdown.closed .cd-digits, .countdown.closed .cd-track { display: none; }
+@media (max-width: 640px) {
+  .cd-in { gap: 8px 12px; }
+  .cd-label { flex: 1 1 100%; }
+  .cd-unit { padding: 2px 6px; }
+  .cd-unit b { font-size: 19px; }
+  .cd-side { margin-left: 0; flex: 1 1 100%; justify-content: space-between; }
+}
+
 /* ---------- header ---------- */
 header.site { background: var(--white); border-bottom: 2px solid var(--ink); }
 header.site .bar { padding-top: 12px; padding-bottom: 12px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 32px; }
