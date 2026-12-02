@@ -89,11 +89,17 @@ is missing, install it (`doctor` prints the command) and open a new shell. Apply
 `doctor` prints and rerun until it exits 0. Besides failures it can print `[todo]` lines (for
 example `[todo] login`); those do not fail it, and step 2 says what to do. The `model_url` line
 only says the gateway is reachable: the shared model may still be asleep (see "Model trouble").
-If it says the network is blocking or intercepting `api.thinkopenrobots.com` (a web filter's
-certificate or block page), nothing that uses the gateway works on this network: tell the person
-to ask their IT team to allow `api.thinkopenrobots.com` and `github.com` (the README's "Network
-filters" lists every domain), or to use another network. Never turn off certificate checks to
-get around it.
+If `api.thinkopenrobots.com` is blocked on this network (a web filter's certificate or block
+page), `bench` tries the gateway's second address, `deg9put2wdmxx.cloudfront.net` (the same
+server), by itself: `doctor` then shows `[warn] model_url` and passes, and every command says in
+one line that it uses the second address. There, local `bench train` with the shared model runs
+remotely (`--remote`), because long model replies are cut on that address. If `doctor` instead
+fails with "the network is blocking or intercepting `api.thinkopenrobots.com`", both addresses
+are blocked and nothing that uses the gateway works on this network. In both cases tell the
+person to ask their IT team to allow `api.thinkopenrobots.com`, `deg9put2wdmxx.cloudfront.net`
+and `github.com` (the README's "Network filters" lists every domain), or to use another network.
+`INKLING_GATEWAY_FALLBACK_URL=off` turns the second address off. Never turn off certificate
+checks to get around a filter.
 
 Platforms: macOS and Linux simulate locally. On native Windows, local simulation is not
 supported: `bench train` simulates remotely by default (`--remote`) and downloads the same run

@@ -194,12 +194,21 @@ same run folders. WSL2 is optional if you want local simulation.
 
 School and company networks often run a web filter (DNSFilter, for example) that blocks unknown
 domains: it answers in their place with a "Website Filtered" page or with a certificate of its
-own. `bench doctor` then fails its `model_url` check with "the network is blocking or
-intercepting api.thinkopenrobots.com", and every command that uses the competition server
-fails too. Ask IT to allow these domains, or use another network:
+own. The competition server has a second address, `deg9put2wdmxx.cloudfront.net` (the same
+server): when `api.thinkopenrobots.com` is blocked and the second address answers, `bench` uses
+it by itself and says so in one line, and `bench doctor` shows a `[warn] model_url` line instead
+of failing. On that address the shared model's long replies are cut, so local `bench train`
+with the shared model runs remotely (`--remote`) there; your own model (`--model-url`) is not
+affected. To turn the second address off, set `INKLING_GATEWAY_FALLBACK_URL=off`.
+
+If both addresses are blocked, `bench doctor` fails its `model_url` check with "the network is
+blocking or intercepting api.thinkopenrobots.com", and every command that uses the competition
+server fails too. Either way, ask IT to allow these domains, or use another network:
 
 - `api.thinkopenrobots.com`: the competition server, the only server `bench` contacts by
   default (login, the shared model, remote runs, submissions and status).
+- `deg9put2wdmxx.cloudfront.net`: the competition server's second address, used only when the
+  first is blocked.
 - `github.com`: cloning this repository and its submodules, two Git dependencies of `uv sync`,
   and the device-login page `bench login` sends you to.
 - `pypi.org` and `files.pythonhosted.org`: the Python packages `uv sync` installs.
