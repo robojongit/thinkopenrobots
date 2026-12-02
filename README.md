@@ -190,6 +190,24 @@ on the shared model.
 Windows `bench train` simulates on the shared machine by default (`--remote`) and downloads the
 same run folders. WSL2 is optional if you want local simulation.
 
+## Network filters
+
+School and company networks often run a web filter (DNSFilter, for example) that blocks unknown
+domains: it answers in their place with a "Website Filtered" page or with a certificate of its
+own. `bench doctor` then fails its `model_url` check with "the network is blocking or
+intercepting api.thinkopenrobots.com", and every command that uses the competition server
+fails too. Ask IT to allow these domains, or use another network:
+
+- `api.thinkopenrobots.com`: the competition server, the only server `bench` contacts by
+  default (login, the shared model, remote runs, submissions and status).
+- `github.com`: cloning this repository and its submodules, two Git dependencies of `uv sync`,
+  and the device-login page `bench login` sends you to.
+- `pypi.org` and `files.pythonhosted.org`: the Python packages `uv sync` installs.
+- `astral.sh`: only to install uv.
+
+With your own model (`--model-url`), its host must be reachable too. Do not turn off certificate
+checks to get past a filter.
+
 ## Getting help
 
 Use GitHub issues for questions and discussion only. Submissions do not go through issues; they
