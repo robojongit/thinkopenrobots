@@ -17,4 +17,6 @@ def _no_real_gateway(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.T
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("INKLING_CONFIG", str(home / "config.json"))
     monkeypatch.setenv("INKLING_KEY_PATH", str(home / "key"))
+    monkeypatch.setenv("INKLING_GATEWAY_FALLBACK_URL", "off")  # no second address either
     monkeypatch.setattr(bench.config, "DEFAULT_GATEWAY_URL", None)
+    monkeypatch.setattr(bench.config, "FALLBACK_GATEWAY_URL", None)

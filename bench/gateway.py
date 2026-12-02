@@ -3,22 +3,30 @@
 Requests go only to the configured gateway URL; redirects are never followed, so the key cannot
 be carried to another host. Errors arrive as ``{"error": {"code", "message"}}`` and become
 `GatewayError`; `cli_error` turns them into the exit codes of `bench.exitcodes`.
+
+`choose_gateway` picks between the gateway's two addresses before any request that sends the key:
+the second one only when the first is blocked on this network and the second answers.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import socket
 import ssl
 import urllib.error
 import urllib.request
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlencode, urlparse
 
+from .config import Config
 from .exitcodes import CliError, ExitCode
-from .infra import retry_after_header
+from .infra import retry_after_header, say
 
 TIMEOUT_S = 60.0
+PROBE_TIMEOUT_S = 5.0
 MAX_JSON_BYTES = 4 * 1024 * 1024
 LIMIT_CODES = {
     "quota_exceeded", "already_queued", "window_closed", "not_pickable",
@@ -28,6 +36,12 @@ SETUP_CODES = {"invalid_archive", "unauthorized", "account_disabled"}
 INTERCEPTED = "intercepted"
 """The code of a `GatewayError` for a certificate that does not verify: on a public HTTPS host
 that means something on the network (a web filter, proxy or antivirus) answers in its place."""
+UNREACHABLE, TIMEOUT = "unreachable", "timeout"
+"""Codes of a `GatewayError` without an answer: no such host or connection refused (other
+network errors are "network_error"), or no answer in time."""
+HEALTHY, NOT_GATEWAY, SERVER_ERROR, OTHER = "ok", "not_gateway", "server_error", "other"
+SWITCH_ON = (INTERCEPTED, NOT_GATEWAY, UNREACHABLE)
+"""What `probe` saw at the first address that lets `choose_gateway` try the second."""
 
 
 class GatewayError(Exception):
@@ -91,7 +105,14 @@ class Gateway:
                     f"the network is blocking or intercepting {host}: the certificate presented "
                     f"for it is not trusted ({reason.verify_message or reason})",
                 ) from None
-            raise GatewayError(None, "unreachable", f"gateway unreachable: {reason}") from None
+            code = (
+                TIMEOUT
+                if isinstance(reason, TimeoutError)
+                else UNREACHABLE
+                if isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+                else "network_error"
+            )
+            raise GatewayError(None, code, f"gateway unreachable: {reason}") from None
 
     def call(self, method: str, path: str, **kw: Any) -> dict[str, Any]:
         with self._request(method, path, **kw) as response:
@@ -153,6 +174,90 @@ class Gateway:
 
     def train_results(self, tid: str, dest: Path, max_bytes: int) -> int:
         return self.download(f"/v1/train/{quote(tid, safe='')}/results", dest, max_bytes)
+
+
+@dataclass(frozen=True)
+class Health:
+    """What `probe` saw at one address: ``kind`` is HEALTHY, INTERCEPTED (a certificate that does
+    not verify), NOT_GATEWAY (something else answered: a block page, a redirect, other JSON),
+    UNREACHABLE (no such host, connection refused), TIMEOUT, SERVER_ERROR (5xx) or OTHER."""
+
+    kind: str
+    reason: str = ""
+    """Short, for one line: why this is not the gateway."""
+    message: str = ""
+    """The whole error, as other commands say it."""
+    status: int | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.kind == HEALTHY
+
+
+def probe(base: str, timeout: float | None = None) -> Health:
+    """``GET {base}/healthz`` without the key and without following redirects: only the gateway
+    answers it with a JSON object whose ``ok`` is true. It does not wake the shared model."""
+    try:
+        answer = Gateway(base, timeout=timeout or PROBE_TIMEOUT_S).call(
+            "GET", "/healthz", auth=False
+        )
+    except GatewayError as e:
+        if e.code == INTERCEPTED:
+            return Health(e.code, "its certificate is not trusted", e.message)
+        if e.code in (UNREACHABLE, TIMEOUT, "network_error"):
+            kind = OTHER if e.code == "network_error" else e.code
+            return Health(kind, e.message.removeprefix("gateway "), e.message)
+        if e.status is not None and e.status >= 500:
+            return Health(SERVER_ERROR, f"HTTP {e.status}", e.message, e.status)
+        # Not the gateway's JSON error shape: a redirect, a block page, an HTML error page.
+        if e.status is not None and e.code in ("http_error", "bad_answer"):
+            return Health(NOT_GATEWAY, _other_answer(e.status), e.message, e.status)
+        return Health(OTHER, e.message, e.message, e.status)
+    except OSError as e:  # the answer stopped coming
+        return Health(TIMEOUT if isinstance(e, TimeoutError) else OTHER, str(e), str(e))
+    if answer.get("ok") is not True:
+        return Health(NOT_GATEWAY, _other_answer(200), "gateway answer unusable", 200)
+    return Health(HEALTHY)
+
+
+def _other_answer(status: int) -> str:
+    return f"HTTP {status} from something that is not the gateway"
+
+
+def choose(config: Config) -> tuple[Config, Health | None]:
+    """The config to use, and what the first address's probe saw (None: not probed). It switches
+    to the second address when the first is intercepted, answered by something else, or cannot
+    be reached (no such host, connection refused), and only if the second answers as the
+    gateway. A timeout or a 5xx is the gateway's own trouble: no switch. Nothing is remembered:
+    every command chooses again."""
+    if not (config.gateway_url and config.fallback_url) or config.blocked_url:
+        return config, None
+    first = probe(config.gateway_url)
+    if first.kind not in SWITCH_ON or not probe(config.fallback_url).ok:
+        return config, first
+    switched = dataclasses.replace(
+        config,
+        gateway_url=config.fallback_url,
+        blocked_url=config.gateway_url,
+        blocked_reason=first.reason,
+    )
+    return switched, first
+
+
+def choose_gateway(config: Config) -> Config:
+    """`choose`, saying so in one line on stderr when it switched."""
+    config, _ = choose(config)
+    if config.blocked_url:
+        say(switch_line(config))
+    return config
+
+
+def switch_line(config: Config) -> str:
+    first, second = urlparse(config.blocked_url).netloc, urlparse(config.gateway_url).netloc
+    return (
+        f"bench: {first} is blocked on this network ({config.blocked_reason}); using the second "
+        f"address {second} (same server)"
+    )
 
 
 def _error_from(e: urllib.error.HTTPError) -> GatewayError:
