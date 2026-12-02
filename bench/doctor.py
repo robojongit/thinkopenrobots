@@ -15,8 +15,8 @@ from urllib.parse import urlparse
 from harness.capx_env import capx_root
 
 from .coding_agent import EXAMPLE, CodingAgentProblem, parse_notes
-from .config import Config
-from .gateway import INTERCEPTED, Gateway, GatewayError
+from .config import Config, origin
+from .gateway import INTERCEPTED, NOT_GATEWAY, Gateway, GatewayError, Health, probe
 
 OK, FAIL, WARN, SKIP, TODO = "ok", "fail", "warn", "skip", "todo"
 """Only FAIL fails `bench doctor`. TODO is something the person still has to do (log in)."""
@@ -36,8 +36,8 @@ LOGIN_FIX = "uv run bench login --no-wait"
 LOGIN_HOST = "github.com"
 """`bench login` sends the person to GitHub's device-login page."""
 BLOCKED_FIX = (
-    "ask your IT team to allow {host} (bench's server) and {login} (bench login), or use another "
-    "network; then rerun uv run bench doctor. Do not turn off certificate checks"
+    "ask your IT team to allow {host} (bench's server){second} and {login} (bench login), or use "
+    "another network; then rerun uv run bench doctor. Do not turn off certificate checks"
 )
 # The gateway's /healthz answers {"ok":true}; a filter's block page does not, even with HTTP 200.
 GATEWAY_PROBE = {
@@ -139,10 +139,15 @@ def check_simulator() -> Check:
     return Check("simulator", OK, "robosuite and CaP-X found")
 
 
-def check_model_url(url: str | None, via_gateway: bool = False) -> Check:
+def check_model_url(
+    url: str | None,
+    via_gateway: bool = False,
+    config: Config | None = None,
+    first: Health | None = None,
+) -> Check:
     """Is the model server reachable? ``via_gateway``: it is the competition's gateway, checked
-    by `check_gateway`; it does not say whether the shared model is awake (asking would wake it),
-    so say so."""
+    by `check_gateway` (with ``config`` and ``first`` as there); it does not say whether the
+    shared model is awake (asking would wake it), so say so."""
     if not url:
         return Check(
             "model_url",
@@ -151,7 +156,7 @@ def check_model_url(url: str | None, via_gateway: bool = False) -> Check:
             "export INKLING_MODEL_URL=http://localhost:11434/v1",
         )
     if via_gateway:
-        return check_gateway(url)
+        return check_gateway(url, config, first)
     probe_url = url.rstrip("/") + "/models"
     try:
         with urllib.request.urlopen(probe_url, timeout=REACH_TIMEOUT_S):
@@ -168,26 +173,37 @@ def check_model_url(url: str | None, via_gateway: bool = False) -> Check:
         )
 
 
-def check_gateway(url: str) -> Check:
+def check_gateway(url: str, config: Config | None = None, first: Health | None = None) -> Check:
     """Is the gateway at ``url``'s origin reachable, and is it the gateway? A web filter can put a
     certificate of its own in front of the gateway's domain, or answer for it with a block page
     (HTTP 200, HTML); both mean the network blocks the domain, which the fix says plainly. The
-    gateway's ``GET /healthz`` answers ``{"ok": true}`` and does not wake the shared model."""
+    gateway's ``GET /healthz`` answers ``{"ok": true}`` and does not wake the shared model.
+
+    ``config`` after `gateway.choose`: if it switched to the second address, that is a warning,
+    not a failure (bench uses it by itself). ``first``: what `choose` already saw at ``url``."""
     u = urlparse(url)
     base, host = f"{u.scheme}://{u.netloc}", u.hostname
-    blocked = BLOCKED_FIX.format(host=host, login=LOGIN_HOST)
-    try:
-        answer = Gateway(base, timeout=REACH_TIMEOUT_S).call("GET", "/healthz", auth=False)
-    except GatewayError as e:
-        if e.code == INTERCEPTED:
-            return Check("model_url", FAIL, e.message, blocked)
-        # Not the gateway's JSON error shape: a redirect, a block page, an HTML error page.
-        if e.status is not None and e.status < 500 and e.code in ("http_error", "bad_answer"):
-            return Check("model_url", FAIL, _not_the_gateway(host, f"HTTP {e.status}"), blocked)
-        probe = GATEWAY_PROBE["win32" if is_native_windows() else "posix"]
-        return Check("model_url", FAIL, f"{url}: {e.message}", probe.format(base=base))
-    if answer.get("ok") is not True:
-        return Check("model_url", FAIL, _not_the_gateway(host, "HTTP 200"), blocked)
+    second = config.fallback_url if config else None
+    also = f", {urlparse(second).hostname} (its second address)" if second else ""
+    if config and config.blocked_url:
+        first_host = urlparse(config.blocked_url).hostname
+        return Check(
+            "model_url",
+            WARN,
+            f"{first_host} is blocked on this network ({config.blocked_reason}); bench uses the "
+            f"second address {urlparse(config.gateway_url).hostname} (same server) by itself; "
+            "local training with the shared model runs as --remote there",
+            BLOCKED_FIX.format(host=first_host, second=also, login=LOGIN_HOST),
+        )
+    blocked = BLOCKED_FIX.format(host=host, second=also, login=LOGIN_HOST)
+    health = first or probe(base, timeout=REACH_TIMEOUT_S)
+    if health.kind == INTERCEPTED:
+        return Check("model_url", FAIL, health.message, blocked)
+    if health.kind == NOT_GATEWAY:
+        return Check("model_url", FAIL, _not_the_gateway(host, f"HTTP {health.status}"), blocked)
+    if not health.ok:
+        fix = GATEWAY_PROBE["win32" if is_native_windows() else "posix"]
+        return Check("model_url", FAIL, f"{url}: {health.message}", fix.format(base=base))
     return Check("model_url", OK, _answers(url, True))
 
 
@@ -246,8 +262,16 @@ def check_platform() -> Check:
     return Check("platform", OK, sys.platform)
 
 
-def run_checks(agent_dir: Path, model_url: str | None, config: Config | None = None) -> list[Check]:
+def run_checks(
+    agent_dir: Path,
+    model_url: str | None,
+    config: Config | None = None,
+    first: Health | None = None,
+) -> list[Check]:
+    """``config`` and ``first``: as `gateway.choose` returned them."""
     via_gateway = bool(config and model_url and config.is_gateway_url(model_url))
+    if first and config and model_url and origin(model_url) != origin(config.gateway_url or ""):
+        first = None  # it saw another address than the one checked here
     checks = [
         check_platform(),
         check_python(),
@@ -255,7 +279,7 @@ def run_checks(agent_dir: Path, model_url: str | None, config: Config | None = N
         check_agent(agent_dir),
         check_coding_agent(agent_dir),
         check_simulator(),
-        check_model_url(model_url, via_gateway),
+        check_model_url(model_url, via_gateway, config, first),
     ]
     if config is not None:
         checks.append(check_login(config, own_model=bool(model_url) and not via_gateway))

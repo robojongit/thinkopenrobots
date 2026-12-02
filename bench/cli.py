@@ -14,7 +14,7 @@ from harness.llm_relay import Budget
 from harness.sandbox import agent_image, check_docker
 from harness.tasks import TASKS
 
-from . import doctor, remote, train
+from . import doctor, gateway, remote, train
 from .compare import compare_runs, format_comparison
 from .config import Config, load_config
 from .exitcodes import CliError, ExitCode, table
@@ -144,13 +144,17 @@ def build_parser() -> argparse.ArgumentParser:
 Result = tuple[dict[str, Any], str, ExitCode]
 
 
-def get_config() -> Config:
+def get_config(needs_gateway: bool = False) -> Config:
+    """The config; with ``needs_gateway``, on the gateway address that works on this network
+    (`gateway.choose_gateway`), chosen before anything sends the key."""
     try:
-        return load_config()
+        config = load_config()
     except ValueError as e:
         raise CliError(
-            ExitCode.NOT_READY, f"{e} (check INKLING_GATEWAY_URL or the config file)"
+            ExitCode.NOT_READY,
+            f"{e} (check INKLING_GATEWAY_URL, INKLING_GATEWAY_FALLBACK_URL or the config file)",
         ) from None
+    return gateway.choose_gateway(config) if needs_gateway else config
 
 
 def cmd_train(args: argparse.Namespace) -> Result:
@@ -192,6 +196,19 @@ def cmd_train(args: argparse.Namespace) -> Result:
             "no model URL: pass --model-url (for example http://localhost:11434/v1) or set "
             "INKLING_MODEL_URL",
         )
+    if config.is_gateway_url(url):  # the shared model
+        config = gateway.choose_gateway(config)
+        url = config.resolve_model_url(args.model_url)
+        if config.on_second_address(url):
+            print(
+                "bench: the second address cuts model replies longer than 120 s: simulating on "
+                "the shared box (--remote)",
+                file=sys.stderr,
+            )
+            args.model_url = None  # the shared model, which the shared box uses anyway
+            return train_on_box(
+                args, tasks, seed_list if args.seed_list is not None else None, config
+            )
     for check in (doctor.check_agent(args.agent), doctor.check_simulator()):
         if check.status == doctor.FAIL:
             raise CliError(ExitCode.NOT_READY, f"{check.detail}. Fix: {check.fix}")
@@ -221,7 +238,9 @@ def cmd_train(args: argparse.Namespace) -> Result:
     return report, train.format_report(report), train.exit_code(report)
 
 
-def train_on_box(args: argparse.Namespace, tasks: list[str] | None, seed_list) -> Result:
+def train_on_box(
+    args: argparse.Namespace, tasks: list[str] | None, seed_list, config: Config | None = None
+) -> Result:
     local_only = {
         "--model-url": args.model_url,
         "--model": args.model,
@@ -253,7 +272,8 @@ def train_on_box(args: argparse.Namespace, tasks: list[str] | None, seed_list) -
         seeds = train_seeds(tasks, args.seeds or remote.REMOTE_DEFAULT_SEEDS)
     remote.remote_plan(seeds)
     out = args.out or Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S")
-    report = remote.train_remote(get_config(), args.agent, seeds, out, video=args.video)
+    config = config or get_config(needs_gateway=True)
+    report = remote.train_remote(config, args.agent, seeds, out, video=args.video)
     text = train.format_report(report)
     if "videos" in report:
         text += "\n" + remote.format_videos(report)
@@ -281,8 +301,9 @@ def cmd_compare(args: argparse.Namespace) -> Result:
 
 
 def cmd_doctor(args: argparse.Namespace) -> Result:
-    config = get_config()
-    checks = doctor.run_checks(args.agent, config.resolve_model_url(args.model_url), config)
+    config, first = gateway.choose(get_config())  # doctor's model_url check says it, not a line
+    url = config.resolve_model_url(args.model_url)
+    checks = doctor.run_checks(args.agent, url, config, first)
     failed = [c.name for c in checks if c.status == doctor.FAIL]
     payload = {"ok": not failed, "failed": failed, "checks": doctor.as_dicts(checks)}
     text = doctor.format_checks(checks)
@@ -292,21 +313,21 @@ def cmd_doctor(args: argparse.Namespace) -> Result:
 
 
 def cmd_login(args: argparse.Namespace) -> Result:
-    return remote.login(get_config(), no_wait=args.no_wait)
+    return remote.login(get_config(needs_gateway=True), no_wait=args.no_wait)
 
 
 def cmd_submit(args: argparse.Namespace) -> Result:
-    return remote.submit(get_config(), args.agent)
+    return remote.submit(get_config(needs_gateway=True), args.agent)
 
 
 def cmd_status(args: argparse.Namespace) -> Result:
-    return remote.status(get_config(), args.id)
+    return remote.status(get_config(needs_gateway=True), args.id)
 
 
 def cmd_pick(args: argparse.Namespace) -> Result:
     if len(args.ids) > 2:
         raise CliError(ExitCode.USAGE, "pick at most 2 submissions")
-    return remote.pick(get_config(), args.ids)
+    return remote.pick(get_config(needs_gateway=True), args.ids)
 
 
 COMMANDS: dict[str, Callable[[argparse.Namespace], Result]] = {

@@ -76,8 +76,10 @@ def login(config: Config, no_wait: bool = False) -> Result:
     gw = gateway_for(config, need_key=False)
     pending_path = config.state_dir / "login.json"
     pending = read_json(pending_path) or {}
+    # A login started on either address of the gateway is the same login.
     if not (
-        pending.get("gateway") == config.gateway_url and pending.get("expires_at", 0) > now() + 10
+        config.is_gateway_url(str(pending.get("gateway") or ""))
+        and pending.get("expires_at", 0) > now() + 10
     ):
         try:
             start = gw.login_start()
