@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "generated_at": "2026-11-30T06:56:11Z",
+ "generated_at": "2026-12-02T18:17:57Z",
  "entries": [
   {
    "id": "s0001",
@@ -56,6 +56,17 @@
    "ci_high": 56.79,
    "tokens_bucket": "10k-30k",
    "commit_url": "https://github.com/robojongit/thinkopenrobots/commit/ce017451dfa25aa7f3229229c5ab93776db29ad7",
+   "coding_agent": "-"
+  },
+  {
+   "id": "s0015",
+   "account": "lvjonok",
+   "submitted_at": "2026-12-02T17:41:45Z",
+   "score": 51.43,
+   "ci_low": 46.23,
+   "ci_high": 56.62,
+   "tokens_bucket": "10k-30k",
+   "commit_url": "https://github.com/robojongit/thinkopenrobots/commit/933ac0e83265fbecb8bc92eedb7dadeea4aacc98",
    "coding_agent": "-"
   }
  ]
