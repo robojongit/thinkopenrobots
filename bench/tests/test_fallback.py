@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import socket
 import ssl
+import struct
 import threading
 import urllib.error
 import urllib.request
@@ -208,6 +209,30 @@ def test_connection_refused_switches_only_when_the_second_address_answers(
     built_in(monkeypatch, first, f"http://127.0.0.1:{free_port()}")
     code, _, err = run_cli(capsys, "status")
     assert code == ExitCode.INFRA and "gateway unreachable" in err and SWITCHED not in err
+
+
+def test_connection_reset_switches_to_the_second_address(capsys, home, fake, monkeypatch):
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+
+        def reset_each():
+            while True:
+                try:
+                    conn, _ = listener.accept()
+                except OSError:
+                    return
+                conn.recv(65536)
+                conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                conn.close()
+
+        threading.Thread(target=reset_each, daemon=True).start()
+        first = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        built_in(monkeypatch, first, fake.url)
+        save_key(home)
+        code, _, err = run_cli(capsys, "status")
+    assert f"{netloc(first)} is blocked on this network (unreachable: " in err
+    assert "reset" in err and code == ExitCode.NOT_READY  # the fake: unknown key
 
 
 def test_no_switch_when_both_addresses_fail(capsys, home, monkeypatch):

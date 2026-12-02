@@ -37,10 +37,11 @@ INTERCEPTED = "intercepted"
 """The code of a `GatewayError` for a certificate that does not verify: on a public HTTPS host
 that means something on the network (a web filter, proxy or antivirus) answers in its place."""
 UNREACHABLE, TIMEOUT = "unreachable", "timeout"
-"""Codes of a `GatewayError` without an answer: no such host or connection refused (other
+"""Codes of a `GatewayError` without an answer: no such host, connection refused or reset (other
 network errors are "network_error"), or no answer in time."""
 HEALTHY, NOT_GATEWAY, SERVER_ERROR, OTHER = "ok", "not_gateway", "server_error", "other"
 SWITCH_ON = (INTERCEPTED, NOT_GATEWAY, UNREACHABLE)
+_NO_CONNECTION = (socket.gaierror, ConnectionRefusedError, ConnectionResetError)
 """What `probe` saw at the first address that lets `choose_gateway` try the second."""
 
 
@@ -109,7 +110,7 @@ class Gateway:
                 TIMEOUT
                 if isinstance(reason, TimeoutError)
                 else UNREACHABLE
-                if isinstance(reason, (socket.gaierror, ConnectionRefusedError))
+                if isinstance(reason, _NO_CONNECTION)
                 else "network_error"
             )
             raise GatewayError(None, code, f"gateway unreachable: {reason}") from None
@@ -180,7 +181,7 @@ class Gateway:
 class Health:
     """What `probe` saw at one address: ``kind`` is HEALTHY, INTERCEPTED (a certificate that does
     not verify), NOT_GATEWAY (something else answered: a block page, a redirect, other JSON),
-    UNREACHABLE (no such host, connection refused), TIMEOUT, SERVER_ERROR (5xx) or OTHER."""
+    UNREACHABLE (no such host, connection refused or reset), TIMEOUT, SERVER_ERROR (5xx), OTHER."""
 
     kind: str
     reason: str = ""
@@ -214,6 +215,8 @@ def probe(base: str, timeout: float | None = None) -> Health:
             return Health(NOT_GATEWAY, _other_answer(e.status), e.message, e.status)
         return Health(OTHER, e.message, e.message, e.status)
     except OSError as e:  # the answer stopped coming
+        if isinstance(e, ConnectionResetError):
+            return Health(UNREACHABLE, f"unreachable: {e}", f"gateway unreachable: {e}")
         return Health(TIMEOUT if isinstance(e, TimeoutError) else OTHER, str(e), str(e))
     if answer.get("ok") is not True:
         return Health(NOT_GATEWAY, _other_answer(200), "gateway answer unusable", 200)
@@ -227,7 +230,7 @@ def _other_answer(status: int) -> str:
 def choose(config: Config) -> tuple[Config, Health | None]:
     """The config to use, and what the first address's probe saw (None: not probed). It switches
     to the second address when the first is intercepted, answered by something else, or cannot
-    be reached (no such host, connection refused), and only if the second answers as the
+    be reached (no such host, connection refused or reset), and only if the second answers as the
     gateway. A timeout or a 5xx is the gateway's own trouble: no switch. Nothing is remembered:
     every command chooses again."""
     if not (config.gateway_url and config.fallback_url) or config.blocked_url:
