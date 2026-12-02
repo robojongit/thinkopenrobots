@@ -1,86 +1,214 @@
-"""The base solution: CaP-X's vanilla harness, ported unchanged into ``solve()``.
+"""Status check, then act, re-checking after every run.
 
-This reproduces what CaP-X's ``capx/envs/launch.py`` does for the 7 RoboSuite privileged configs
-(``env_configs/<task>/*_privileged.yaml``). Paths below are in the CaP-X fork at
-``harness/capx``.
+1. Status: the model writes a read-only program that prints the scene state relevant to the goal
+   and ends with a line ``GOAL_MET: True`` or ``GOAL_MET: False``. We run it.
+2. Act: the model writes one complete program for the whole goal; we run it, then re-run the
+   status program, and show the model both outputs. Later turns fix or continue stage by stage.
+3. Repeat until the status program reports the goal met, the model says DONE, or the budget
+   runs out. Re-running the status program costs no model call; it gives the model fresh
+   ground truth every turn and stops us from "fixing" a goal that is already met.
 
-What CaP-X does per trial for these configs:
-
-1. One model call. The prompt is a system message and one user message whose text is
-   ``f"{task_prompt}\\nAPIs:\\n" + "\\n".join(docs)`` (``capx/envs/tasks/base.py:115-121`` and
-   ``:139-151``); ``task.instruction`` is that ``task_prompt`` and ``task.api_docs`` that joined
-   ``docs``. No in-context examples beyond what the task prompt and the API docstrings contain.
-   The query goes through ``_query_initial_code`` (``capx/envs/trial.py:469-498``, no ensemble)
-   with ``temperature=1.0`` and ``max_tokens=2048 * 10`` (``capx/envs/launch.py:55-59``), sent
-   as ``{model, temperature, max_tokens, messages}`` for a model not in CaP-X's named lists
-   (``capx/llm/client.py:232-238``).
-2. Code extraction with ``_extract_code`` (``capx/utils/launch_utils.py:165-189``): the text
-   after the first "```python\\n" and before the last "```", stripped; with no fences, the whole
-   reply. It always returns exactly one block.
-3. One execution of that block (``capx/envs/trial.py:780-787``), then the trial ends. The
-   multi-turn branch (``capx/envs/trial.py:804``) only runs when the YAML config sets
-   ``multi_turn_prompt`` (read at ``capx/envs/runner.py:179`` and ``:259``); none of the 7
-   privileged configs does, so nothing (stdout, stderr, errors) is ever fed back to the model.
-
-Deviations, all forced by the leaderboard runner:
-
-- The code runs through ``robot.run`` in a fresh process that has only the task's API functions
-  in scope. CaP-X's exec namespace also held ``env``, ``APIS``, ``obs``, ``INPUTS`` and
-  ``RESULT`` (``capx/envs/tasks/base.py:153-162``, ``:187-205``); the vanilla prompts never
-  mention them, but model code that uses them fails here with a NameError. Persisting variables
-  between blocks does not matter: there is only one block.
-- A blank extracted block is not sent to ``robot.run`` (which refuses blank code); CaP-X would
-  exec the empty string, which does nothing either.
-- Model-server errors are not retried here. CaP-X retries 404/5xx answers every ~4 minutes
-  (``capx/llm/client.py:246-258``) and reruns a whole trial on a 1000 s timeout
-  (``capx/envs/runner.py:39-40``, ``:195-232``); here ``llm.chat`` raises, the episode ends,
-  and ``bench train`` reruns episodes that failed because of the model server.
+Each call sends only the task, the STATUS exchange and the latest turn, plus a one-line summary
+per earlier program: the token budget counts every prompt, and resending the whole history
+used it up. A reply without code is answered by asking again at a lower thinking effort.
+Nothing here is task specific: the instruction and API docs come from the task.
 """
 
 from __future__ import annotations
 
-from inkling_robo import LLM, Robot, Task
+import re
+import time
 
-# capx/envs/tasks/base.py:115-117
-SYSTEM_PROMPT = "You are a helpful assistant that generates Python code to directly solve the task."
-# capx/envs/launch.py:55-59 (LaunchArgs defaults; the privileged configs do not override them)
+from inkling_robo import LLM, BudgetExceeded, LLMError, Robot, Task
+
+WALL_S = 400
+MAX_TOKENS = 12000
 TEMPERATURE = 1.0
-MAX_TOKENS = 2048 * 10
+MAX_RUNS = 8
+OUTPUT_CHARS = 2500
+EFFORT = {"role": "system", "content": "Thinking effort level: 0.2"}
+GOAL_MET = re.compile(r"GOAL_MET:\s*True")
+DOC_FUNCTION = re.compile(r"^(\w+)\(", re.MULTILINE)
+IDLE = """ Your last program called none of the motion functions, so nothing moved; your STATUS
+program already prints the scene, so this turn must move the robot."""
+
+SYSTEM = """You control a simulated robot by writing Python code that is executed for you.
+Work in turns. Each turn, reply with exactly one ```python code block (any instruction about not
+using code fences does not apply here). The robot functions are already defined as globals: call
+them directly and never import them. Import numpy or scipy yourself if needed.
+Each code block runs in a fresh Python process: variables do not carry over between turns, but
+the robot and the objects stay where the previous code left them; nothing is ever reset.
+Measured positions are physical: objects resting on each other can sit about 1 cm closer than
+their bounding boxes suggest, so judge contact and placement with about 1.5 cm tolerance.
+Physical facts: lifting an object also lifts whatever rests on top of it, and a gripper coming
+down from above runs into whatever is on top. To move an object that has something resting on
+it, first move the top object away and set it down on free table space. While carrying a grasped
+object, keep the gripper orientation fixed: the object then keeps the offset from the gripper
+that you measure right after grasping. To place something, move above the target, lower it
+gently, open the gripper, then move the gripper straight up and away.
+Motion commands place the fingertip point at the position you give, but a gripper pose read may
+report the wrist instead, about 10 cm back along the approach direction. So after a move, judge
+the position by comparing the read with your command (a steady offset along the approach
+direction means it arrived), and judge a grasp by whether the object moved with the gripper. If
+the read orientation differs a lot from the one you commanded, that pose was unreachable: pick
+another orientation (pointing straight down is the most reachable)."""
+
+STATUS = """{task}
+
+APIs:
+{api}
+
+Before acting, write a STATUS program. It must use ONLY the read/query functions (never move
+the robot) and print:
+- the positions (and sizes, if the API provides them) of the objects the goal involves, and how
+  they are arranged relative to each other right now (for example which object is on top of
+  which);
+- as its very last line, exactly `GOAL_MET: True` or `GOAL_MET: False`, from a strict check of
+  every condition in the goal: True only when the goal is fully achieved as the instruction
+  describes (for example released, resting in its final place, fully inserted), not when it is
+  merely close.
+We will run this same program again after every action program, so it must work in any state
+of the scene (for example after objects moved or fell)."""
+
+ACT = """Output of your STATUS program:
+{output}
+
+Compare this with what the goal assumes and note anything unexpected (for example an object
+that is already somewhere else, or one object blocking another). This is an ACTION turn: your
+STATUS program runs automatically after it, so do not inspect again. Write ONE complete program
+that moves the robot and achieves the whole goal from this state: do every phase in order
+(for example clear the way, grasp, lift, carry, place, release, move clear), checking between
+phases with reads and printing progress. Query poses inside the program instead of hard-coding
+numbers."""
+
+STATUS_FIX = """Your STATUS program failed:
+{output}
+
+Reply with the corrected STATUS program. Remember that the robot functions are already defined:
+do not import them."""
+
+REVIEW = """Your earlier programs, oldest first (first comment line, then last output line):
+{history}
+
+Your last program:
+```python
+{code}
+```
+Its output:
+{output}
+
+Your STATUS program, run again now:
+{status}
+
+The goal is not met yet.{idle} Decide what to do next from the current state (nothing was reset)
+and write a program that moves the robot: the next stage, or a fix for what went wrong,
+starting with a comment line on what it does. Query poses again first and print what it
+achieved. If you are certain the goal is in fact met and your STATUS check is wrong, reply with
+only the word DONE."""
+
+NO_CODE = """Your reply contained no ```python code block. Reply now with the program in one
+```python block, with only brief comments."""
+
+FENCE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.DOTALL)
 
 
-def build_messages(instruction: str, api_docs: str) -> list[dict]:
-    """CaP-X's ``_full_prompt`` (``capx/envs/tasks/base.py:118-121``, ``:139-151``)."""
-    complete_prompt = f"{instruction}\nAPIs:\n{api_docs}"
-    return [
-        {"role": "system", "content": SYSTEM_PROMPT},
-        {"role": "user", "content": [{"type": "text", "text": complete_prompt}]},
-    ]
+def extract_code(content: str) -> str:
+    """The longest fenced block, else the whole reply. Always a substring of ``content``."""
+    blocks = [b.strip() for b in FENCE.findall(content)]
+    blocks = [b for b in blocks if b]
+    if blocks:
+        return max(blocks, key=len)
+    return content.strip()
 
 
-def extract_code(content: str) -> list[str]:
-    """CaP-X's ``_extract_code`` (``capx/utils/launch_utils.py:165-189``), unchanged.
+def show(result) -> str:
+    text = (result.stdout or "").strip()
+    if result.stderr and result.stderr.strip():
+        text += "\n[stderr]\n" + result.stderr.strip()
+    text = text or "(no output)"
+    return text[-OUTPUT_CHARS:]
 
-    The result is a substring of ``content``, so ``robot.run`` accepts it.
-    """
-    fence_start = "```python\n"
-    fence_end = "```"
-    if fence_start in content:
-        content = content[content.find(fence_start) + len(fence_start) :]
-    if fence_end in content:
-        content = content[: content.rfind(fence_end)]
-    return [str(content).strip()]
+
+def summary(code: str, output: str) -> str:
+    comments = [ln.strip("# ").strip() for ln in code.splitlines() if ln.strip().startswith("#")]
+    lines = output.strip().splitlines()
+    return f"- {(comments or ['(no comment)'])[0][:120]} -> {(lines or [''])[-1][:160]}"
+
+
+class Session:
+    def __init__(self, llm: LLM, start: float) -> None:
+        self.llm = llm
+        self.start = start
+        self.head: list[dict] = [{"role": "system", "content": SYSTEM}]
+
+    def left(self) -> float:
+        return WALL_S - (time.monotonic() - self.start)
+
+    def ask(self, prompt: str, keep: bool = False) -> str:
+        """Ask for code; re-ask once at low effort if the reply has none. Returns code or ''.
+
+        The exchange is sent after ``head``; with ``keep`` it is added to ``head`` for later
+        calls (used for the STATUS turn)."""
+        messages = [*self.head, {"role": "user", "content": prompt}]
+        for attempt in range(2):
+            reply = self.llm.chat(
+                messages + [EFFORT] * attempt, temperature=TEMPERATURE, max_tokens=MAX_TOKENS
+            )
+            print(
+                f"reply: finish={reply.finish_reason} prompt={reply.prompt_tokens} "
+                f"completion={reply.completion_tokens} t={time.monotonic() - self.start:.0f}s"
+            )
+            if str(reply).strip():
+                messages.append({"role": "assistant", "content": str(reply)})
+            if not FENCE.search(reply) and "DONE" in reply:
+                return ""
+            code = extract_code(reply) if FENCE.search(reply) or attempt else ""
+            if code:
+                if keep:
+                    self.head = messages
+                return code
+            if self.left() < 60:
+                return ""
+            messages.append({"role": "user", "content": NO_CODE})
+        return ""
 
 
 def solve(task: Task, robot: Robot, llm: LLM) -> None:
-    messages = build_messages(task.instruction, task.api_docs)
-    reply = llm.chat(messages, temperature=TEMPERATURE, max_tokens=MAX_TOKENS)
-    print(
-        f"reply: finish_reason={reply.finish_reason} prompt_tokens={reply.prompt_tokens} "
-        f"completion_tokens={reply.completion_tokens}"
-    )
-    for index, code in enumerate(extract_code(reply)):
-        if not code:
-            print(f"code block {index}: empty, nothing to run")
-            continue
-        result = robot.run(code)
-        print(f"code block {index}: ok={result.ok}")
+    s = Session(llm, time.monotonic())
+    motions = set(DOC_FUNCTION.findall(task.api_docs)) - set(dir(robot.api))
+    try:
+        status_code = s.ask(STATUS.format(task=task.instruction, api=task.api_docs), keep=True)
+        result = robot.run(status_code) if status_code else None
+        if result is not None and not result.ok:
+            status_code = s.ask(STATUS_FIX.format(output=show(result)), keep=True) or status_code
+            result = robot.run(status_code)
+        status = show(result) if result is not None else "(no status program)"
+        print(f"status: {status.splitlines()[-1]}")
+
+        code = s.ask(ACT.format(output=status))
+        history: list[str] = []
+        for run in range(MAX_RUNS):
+            if not code:
+                print("no code to run: done or gave up")
+                return
+            result = robot.run(code)
+            status = show(robot.run(status_code)) if status_code else "(no status program)"
+            if "GOAL_MET:" not in status:
+                status += "\n(This output has no GOAL_MET line: fix the STATUS check in your head.)"
+            met = bool(GOAL_MET.search(status))
+            print(f"run {run}: ok={result.ok} goal_met={met}")
+            if met or s.left() < 90:
+                return
+            output = show(result)
+            idle = IDLE if motions and not any(f"{m}(" in code for m in motions) else ""
+            prompt = REVIEW.format(
+                history="\n".join(history) or "(none)",
+                code=code,
+                output=output,
+                status=status,
+                idle=idle,
+            )
+            history.append(summary(code, output))
+            code = s.ask(prompt)
+    except (BudgetExceeded, LLMError) as e:
+        print(f"stopped: {type(e).__name__}: {e}")
