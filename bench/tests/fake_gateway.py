@@ -357,6 +357,8 @@ class FakeGateway:
                 with state.lock:
                     if path == "/v1/leaderboard":
                         return self._send(200, self._leaderboard())
+                    if path == "/healthz":
+                        return self._send(200, {"ok": True})
                     account = self._account()
                     if account is None:
                         return None
