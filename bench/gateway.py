@@ -8,11 +8,12 @@ be carried to another host. Errors arrive as ``{"error": {"code", "message"}}`` 
 from __future__ import annotations
 
 import json
+import ssl
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlparse
 
 from .exitcodes import CliError, ExitCode
 from .infra import retry_after_header
@@ -24,6 +25,9 @@ LIMIT_CODES = {
     "model_allowance_used", "chat_allowance_used",
 }  # fmt: skip
 SETUP_CODES = {"invalid_archive", "unauthorized", "account_disabled"}
+INTERCEPTED = "intercepted"
+"""The code of a `GatewayError` for a certificate that does not verify: on a public HTTPS host
+that means something on the network (a web filter, proxy or antivirus) answers in its place."""
 
 
 class GatewayError(Exception):
@@ -78,9 +82,16 @@ class Gateway:
         except urllib.error.HTTPError as e:
             raise _error_from(e) from None
         except (urllib.error.URLError, OSError) as e:
-            raise GatewayError(
-                None, "unreachable", f"gateway unreachable: {getattr(e, 'reason', e)}"
-            ) from None
+            reason = getattr(e, "reason", e)
+            if isinstance(reason, ssl.SSLCertVerificationError):
+                host = urlparse(self.base).hostname
+                raise GatewayError(
+                    None,
+                    INTERCEPTED,
+                    f"the network is blocking or intercepting {host}: the certificate presented "
+                    f"for it is not trusted ({reason.verify_message or reason})",
+                ) from None
+            raise GatewayError(None, "unreachable", f"gateway unreachable: {reason}") from None
 
     def call(self, method: str, path: str, **kw: Any) -> dict[str, Any]:
         with self._request(method, path, **kw) as response:
