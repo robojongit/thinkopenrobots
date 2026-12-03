@@ -1,23 +1,25 @@
 # Notes
 
-Coding agent: reference harness (Claude Code port)
+Coding agent: Claude Code · Opus 5.5
 
 The line above is read by `bench submit` and shown on the leaderboard next to each submission.
-Keep exactly one such line, starting the line, and change its value to the coding agent that
-builds this agent: a short name such as `Claude Code · Fable 5`, `Codex`, `Cursor` or `by hand`
-(1-40 characters: letters, digits, spaces and `. _ + - / ( ) ·`), or `-` to show no name. The
-line and this whole file are public, in the submission's commit.
 
 - **Model:** Inkling 2 Mini, the leaderboard's fixed model, reached only through `llm.chat`.
-- **How it was built:** Claude Code (Claude Opus 5.5) ported the CaP-X harness; no tuning was
-  done.
 
 ## What this agent is
 
-The base solution: CaP-X's vanilla harness for the RoboSuite privileged configs, ported
-unchanged into `solve()` in `agent.py`. One model call with CaP-X's system and user prompt
-(temperature 1.0, max_tokens 20480), CaP-X's code extraction, one `robot.run` of the extracted
-code, then return. No feedback to the model, no retries.
+A multi-step loop around the model. Every robot motion comes from code the model writes in
+the episode; the agent only builds prompts, extracts code, runs it and feeds output back.
 
-The docstring at the top of `agent.py` lists what was ported (with CaP-X file and line
-references) and the few places where the leaderboard runner forces a difference.
+1. Inspect: the model writes a short read-only script that prints the scene state it needs.
+2. Act: with that output, the model writes the whole solution in one block, or stops early
+   only where it needs a result it cannot predict.
+3. Check: the model sees stdout, stderr and the robot state, and replies DONE or writes code
+   that continues from the current state (up to 7 repair blocks).
+
+Guards: a reply with no code gets a second call with the end of its reasoning; code that does
+not compile gets a fix request; each call's max_tokens is limited by the time left (400 s
+budget) and tokens left, and the prompt states that limit. The system prompt gives only
+general facts: each block runs in a new process, the scene is not reset, unpack every return
+value, do not assume the starting layout, print the final state, treat 1-2 cm mismatches as
+measurement error and never undo a result that looks right.
