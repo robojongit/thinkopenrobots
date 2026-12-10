@@ -36,7 +36,7 @@ from harness.llm_relay import DEFAULT_MODEL
 
 DEFAULT_GATEWAY_URL: str | None = "https://api.thinkopenrobots.com"
 """The competition's gateway. Set at launch, once the domain exists."""
-FALLBACK_GATEWAY_URL: str | None = "https://deg9put2wdmxx.cloudfront.net"
+FALLBACK_GATEWAY_URL: str | None = None
 """A second address of the same gateway, used when a network blocks the first. It cuts any
 answer that is silent for more than 120 s, so the shared model's long replies do not survive it:
 local training with the shared model runs remotely there."""
