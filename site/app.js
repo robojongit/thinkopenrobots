@@ -339,7 +339,7 @@
       "Final ranking by private score",
       [{ text: "Band" }, { text: "Account" },
         { text: "Private score (95% interval)", cls: "th-score", extra: scaleHeader(scale) },
-        { text: "Runs averaged" }, { text: "Chosen submissions" }],
+        { text: "Chosen submissions" }],
       rows,
       function (r, i) {
         var picks = r.picks.map(function (p) {
@@ -351,7 +351,6 @@
           { cls: "cell-band", nodes: bandNodes(r) },
           { cls: "cell-account", nodes: accountNodes(r, null) },
           { cls: "cell-score", nodes: scoreNodes(r, scale, base ? base.score : null, i) },
-          { cls: "cell-runs", nodes: [r.runs === 3 ? "3 runs (mean)" : "1 run"] },
           { cls: "cell-picks", nodes: [picks.length ? el("span", { "class": "picks" }, picks) : "–"] }
         ];
       },
