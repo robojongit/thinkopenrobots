@@ -105,7 +105,7 @@
       rows.push({
         account: account, isBase: e.is_base === true, band: band, score: score, lo: lo, hi: hi,
         runs: num(e.runs) || 1,
-        source: e.picks_source === "explicit" || e.picks_source === "default" ? e.picks_source : null,
+        source: ["explicit", "default", "best"].indexOf(e.picks_source) >= 0 ? e.picks_source : null,
         picks: (Array.isArray(e.picks) ? e.picks : []).slice(0, 2).map(function (p) {
           return { id: str(p && p.id, 40), url: str(p && p.commit_url, 300) };
         })
@@ -339,18 +339,18 @@
       "Final ranking by private score",
       [{ text: "Band" }, { text: "Account" },
         { text: "Private score (95% interval)", cls: "th-score", extra: scaleHeader(scale) },
-        { text: "Runs averaged" }, { text: "Chosen submissions" }],
+        { text: "Chosen submissions" }],
       rows,
       function (r, i) {
         var picks = r.picks.map(function (p) {
           return el("span", {}, [p.url ? link(p.url, p.id || "commit", { "aria-label": "Commit " + p.id + " by " + r.account }) : p.id]);
         });
         if (r.source === "default") picks.push(el("span", { "class": "who-sub", text: "most recent two (no picks made)" }));
+        if (r.source === "best") picks.push(el("span", { "class": "who-sub", text: "best public score" }));
         return [
           { cls: "cell-band", nodes: bandNodes(r) },
           { cls: "cell-account", nodes: accountNodes(r, null) },
           { cls: "cell-score", nodes: scoreNodes(r, scale, base ? base.score : null, i) },
-          { cls: "cell-runs", nodes: [r.runs === 3 ? "3 runs (mean)" : "1 run"] },
           { cls: "cell-picks", nodes: [picks.length ? el("span", { "class": "picks" }, picks) : "–"] }
         ];
       },

@@ -105,8 +105,8 @@
           "enum": [1, 3]
         },
         "picks_source": {
-          "description": "explicit = chosen with bench pick; default = the 2 most recent submissions.",
-          "enum": ["explicit", "default"]
+          "description": "explicit = chosen with bench pick; default = the 2 most recent submissions; best = the account's best public score when submissions closed.",
+          "enum": ["explicit", "default", "best"]
         },
         "picks": {
           "description": "The submissions that counted for this account.",
